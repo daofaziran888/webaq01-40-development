@@ -1,4 +1,3 @@
-import { SEED_ROWS } from './seed'
 import type { EntryRow } from './types'
 
 // 本地持久化：数据放在 localStorage 里，刷新、关掉再打开都还在。
@@ -9,21 +8,19 @@ function clone<T>(value: T): T {
 }
 
 function readStorage(): Record<string, EntryRow[]> {
-  const fallback = clone(SEED_ROWS)
   if (typeof window === 'undefined' || !window.localStorage) {
-    return fallback
+    return {}
   }
   const raw = window.localStorage.getItem(STORAGE_KEY)
   if (!raw) {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(fallback))
-    return fallback
+    // 首次访问不在这里播种全量示例；各模块由 seed-loader 按当前模块按需加载，
+    // 避免土壤页首屏脚本传输携带全部 18 个模块的种子数据。
+    return {}
   }
   try {
-    const parsed = JSON.parse(raw) as Record<string, EntryRow[]>
-    return { ...fallback, ...parsed }
+    return JSON.parse(raw) as Record<string, EntryRow[]>
   } catch {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(fallback))
-    return fallback
+    return {}
   }
 }
 
@@ -48,12 +45,33 @@ export function saveRows(key: string, rows: EntryRow[]): void {
   }
 }
 
-export function resetRows(key: string): EntryRow[] {
-  const rows = clone(SEED_ROWS[key] ?? [])
-  saveRows(key, rows)
-  return rows
-}
-
 export function storageKey(): string {
   return STORAGE_KEY
 }
+
+/**
+ * 跨标签页并发场景下，直接从 localStorage 读取最新整库（绕过本页内存缓存），
+ * 供签收/签发这类需要「先校验再落盘」的临界区使用，避免两个页面互相覆盖。
+ */
+export function readRawStore(): Record<string, EntryRow[]> {
+  if (typeof window === 'undefined' || !window.localStorage) {
+    return {}
+  }
+  const raw = window.localStorage.getItem(STORAGE_KEY)
+  if (!raw) return {}
+  try {
+    return JSON.parse(raw) as Record<string, EntryRow[]>
+  } catch {
+    return {}
+  }
+}
+
+/** 整库写回并同步本页缓存（与 saveRows 共用同一个 localStorage 键）。 */
+export function replaceRawStore(next: Record<string, EntryRow[]>): void {
+  cache = next
+  if (typeof window !== 'undefined' && window.localStorage) {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
+  }
+}
+
+export { clone }

@@ -38,12 +38,16 @@
 import { computed, onMounted, ref } from 'vue'
 
 import { loadOverview } from '@/api/local-service'
+import { MODULES } from '@/data/modules'
+import { ensureModuleSeed } from '@/data/seed-loader'
 import type { OverviewResult } from '@/data/types'
 
 const cards = ref<OverviewResult['cards']>([])
 const moduleRows = ref<OverviewResult['modules']>([])
 
-function refresh() {
+async function refresh() {
+  // 概览需要全部模块的计数：首次打开时按需把各模块示例数据播种到本地
+  await Promise.all(MODULES.map((item) => ensureModuleSeed(item.key)))
   const payload = loadOverview()
   cards.value = payload.cards
   moduleRows.value = payload.modules

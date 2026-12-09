@@ -1,7 +1,44 @@
 import { MODULE_BY_KEY } from '@/data/modules'
-import { allRows, listRows, resetRows, saveRows } from '@/data/local-store'
+import { allRows, listRows, saveRows } from '@/data/local-store'
+import { resetModuleSeed } from '@/data/seed-loader'
 import type { ActionResult, EntryRow, ModuleMeta, OverviewResult, PageResult } from '@/data/types'
-import { domainFor } from '@/domain'
+
+// 领域模块按需动态加载：土壤页首屏只需要列表/元数据，
+// 各模块的校验与动作规则在登记/执行动作时才拉取对应 chunk，控制首屏脚本传输量。
+const DOMAIN_LOADERS: Record<string, () => Promise<Record<string, unknown>>> = {
+  station: () => import('@/domain/station'),
+  water: () => import('@/domain/water'),
+  noise: () => import('@/domain/noise'),
+  air: () => import('@/domain/air'),
+  soil: () => import('@/domain/soil'),
+  patrol: () => import('@/domain/patrol'),
+  device: () => import('@/domain/device'),
+  lab: () => import('@/domain/lab'),
+  photo: () => import('@/domain/photo'),
+  flow: () => import('@/domain/flow'),
+  plankton: () => import('@/domain/plankton'),
+  sediment: () => import('@/domain/sediment'),
+  alert: () => import('@/domain/alert'),
+  transfer: () => import('@/domain/transfer'),
+  calibration: () => import('@/domain/calibration'),
+  monthly: () => import('@/domain/monthly'),
+  handover: () => import('@/domain/handover'),
+  audit: () => import('@/domain/audit'),
+}
+
+async function loadDomain(key: string): Promise<{
+  validate: (values: Record<string, string>) => string[]
+  actionTarget: (action: string) => string | undefined
+}> {
+  const loader = DOMAIN_LOADERS[key]
+  if (!loader) {
+    throw new Error(`没有登记名为 ${key} 的业务模块`)
+  }
+  return loader() as Promise<{
+    validate: (values: Record<string, string>) => string[]
+    actionTarget: (action: string) => string | undefined
+  }>
+}
 
 // 会写进数据的「往回走」动作：命中就把这条记录标成异常态，看板上能一眼看出来。
 const NEGATIVE_ACTIONS = ['撤回', '撤销', '作废', '拒绝', '驳回', '停用', '忽略', '下线', '回滚']
@@ -29,9 +66,10 @@ export function listEntries(key: string, filters: Record<string, string> = {}): 
   return { items: matched, total: matched.length, page: 1, size: matched.length }
 }
 
-export function createEntry(key: string, values: Record<string, string>): ActionResult {
+export async function createEntry(key: string, values: Record<string, string>): Promise<ActionResult> {
   const meta = moduleMeta(key)
-  const missing = domainFor(key).validate(values)
+  const domain = await loadDomain(key)
+  const missing = domain.validate(values)
   if (missing.length) {
     return { ok: false, message: `缺少必填字段：${missing.join('、')}` }
   }
@@ -48,9 +86,10 @@ export function createEntry(key: string, values: Record<string, string>): Action
   return { ok: true, message: `${meta.entity}已登记` }
 }
 
-export function runAction(key: string, id: number, action: string): ActionResult {
+export async function runAction(key: string, id: number, action: string): Promise<ActionResult> {
   const meta = moduleMeta(key)
-  const target = domainFor(key).actionTarget(action)
+  const domain = await loadDomain(key)
+  const target = domain.actionTarget(action)
   if (!target) {
     return { ok: false, message: `${meta.entity}没有登记「${action}」这个动作` }
   }
@@ -79,8 +118,8 @@ export function runAction(key: string, id: number, action: string): ActionResult
   return { ok: true, message: `${meta.entity}已${action}，当前状态「${target}」` }
 }
 
-export function resetModule(key: string): PageResult {
-  resetRows(key)
+export async function resetModule(key: string): Promise<PageResult> {
+  await resetModuleSeed(key)
   return listEntries(key)
 }
 
@@ -105,7 +144,12 @@ export function exportEntries(
 
 export function downloadEntries(key: string, filters: Record<string, string> = {}): void {
   const { filename, content } = exportEntries(key, filters)
-  const blob = new Blob([content], { type: 'text/csv;charset=utf-8' })
+  downloadTextFile(filename, content, 'text/csv;charset=utf-8')
+}
+
+/** 下载任意文本材料（土壤复核凭据 JSON 等）；延迟回收对象 URL，保证浏览器下载事件完整。 */
+export function downloadTextFile(filename: string, content: string, mime = 'text/plain;charset=utf-8'): void {
+  const blob = new Blob([content], { type: mime })
   const url = URL.createObjectURL(blob)
   const anchor = document.createElement('a')
   anchor.href = url
@@ -113,7 +157,7 @@ export function downloadEntries(key: string, filters: Record<string, string> = {
   document.body.appendChild(anchor)
   anchor.click()
   document.body.removeChild(anchor)
-  URL.revokeObjectURL(url)
+  window.setTimeout(() => URL.revokeObjectURL(url), 5000)
 }
 
 export function loadOverview(): OverviewResult {
